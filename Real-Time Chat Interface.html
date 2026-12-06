@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chat</title>
+<style>
+:root{
+  --bg:#e9eef2; --panel:#ffffff; --head:#1f3a4d; --head-text:#ffffff;
+  --sent:#1f6f8b; --sent-text:#ffffff; --recv:#eef1f4; --recv-text:#1c2630;
+  --muted:#6b7885; --line:#d8dfe5; --accent:#e0a030;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#10171d; --panel:#18222a; --head:#0d3347; --head-text:#f1f5f8;
+    --sent:#2a8aa8; --sent-text:#ffffff; --recv:#26333d; --recv-text:#e6edf2;
+    --muted:#8b9aa6; --line:#2d3b46; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#10171d; --panel:#18222a; --head:#0d3347; --head-text:#f1f5f8;
+  --sent:#2a8aa8; --sent-text:#ffffff; --recv:#26333d; --recv-text:#e6edf2;
+  --muted:#8b9aa6; --line:#2d3b46; color-scheme:dark;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+*{box-sizing:border-box}
+body{margin:0;height:100%;background:var(--bg);font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--recv-text);display:flex;justify-content:center;align-items:center}
+.chat{width:100%;max-width:560px;height:100%;max-height:760px;background:var(--panel);display:flex;flex-direction:column;overflow:hidden}
+@media (min-width:600px){.chat{border-radius:16px;box-shadow:0 10px 40px rgba(0,0,0,.18);height:92%}}
+header{background:var(--head);color:var(--head-text);padding:14px 16px;display:flex;align-items:center;gap:12px}
+.avatar{width:38px;height:38px;border-radius:50%;background:var(--accent);color:#2a1d00;display:grid;place-items:center;font-weight:700}
+.who{flex:1}
+.who b{display:block;font-size:16px}
+.who span{font-size:12px;opacity:.75}
+header button{background:transparent;border:1px solid rgba(255,255,255,.4);color:inherit;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer}
+header button:hover{background:rgba(255,255,255,.12)}
+#messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:8px;scroll-behavior:smooth}
+.empty{margin:auto;color:var(--muted);font-size:14px;text-align:center}
+.msg{max-width:78%;padding:9px 12px;border-radius:16px;line-height:1.4;font-size:15px;word-wrap:break-word;overflow-wrap:anywhere;animation:pop .22s ease-out}
+.msg .time{display:block;font-size:11px;margin-top:3px;opacity:.7;text-align:right}
+.msg.sent{align-self:flex-end;background:var(--sent);color:var(--sent-text);border-bottom-right-radius:4px}
+.msg.received{align-self:flex-start;background:var(--recv);color:var(--recv-text);border-bottom-left-radius:4px}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+.typing{align-self:flex-start;background:var(--recv);padding:10px 14px;border-radius:16px;border-bottom-left-radius:4px;display:flex;gap:4px;animation:pop .2s ease-out}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:blink 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes blink{0%,60%,100%{opacity:.3}30%{opacity:1}}
+.inputbar{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line);background:var(--panel)}
+.inputbar input{flex:1;min-width:0;padding:11px 14px;border:1px solid var(--line);border-radius:22px;font-size:16px;background:var(--bg);color:var(--recv-text);outline:none}
+.inputbar input:focus{border-color:var(--sent)}
+.inputbar button{background:var(--sent);color:var(--sent-text);border:0;border-radius:22px;padding:0 20px;font-size:15px;font-weight:600;cursor:pointer;transition:transform .1s}
+.inputbar button:active{transform:scale(.95)}
+.inputbar button:focus-visible,header button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main class="chat">
+  <header>
+    <div class="avatar">B</div>
+    <div class="who"><b>Botty</b><span>Online · replies instantly</span></div>
+    <button id="clear" type="button">Clear chat</button>
+  </header>
+  <div id="messages" aria-live="polite"></div>
+  <div class="inputbar">
+    <input id="input" type="text" placeholder="Type a message" autocomplete="off" aria-label="Message">
+    <button id="send" type="button">Send</button>
+  </div>
+</main>
+
+<script>
+(function(){
+  var KEY = "chat-history-v1";
+  var box = document.getElementById("messages");
+  var input = document.getElementById("input");
+  var history = [];
+
+  // ---- localStorage (always guarded; may be empty or unavailable) ----
+  function load(){
+    try{
+      var raw = localStorage.getItem(KEY);
+      var data = raw ? JSON.parse(raw) : [];
+      return Array.isArray(data) ? data : [];
+    }catch(e){ return []; }
+  }
+  function save(){
+    try{ localStorage.setItem(KEY, JSON.stringify(history)); }catch(e){}
+  }
+
+  // ---- DOM ----
+  function formatTime(ts){
+    return new Date(ts).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+  }
+  function render(msg){
+    var empty = box.querySelector(".empty");
+    if(empty) empty.remove();
+    var el = document.createElement("div");
+    el.className = "msg " + msg.type;
+    var text = document.createElement("span");
+    text.textContent = msg.text;          // textContent prevents HTML injection
+    var time = document.createElement("span");
+    time.className = "time";
+    time.textContent = formatTime(msg.ts);
+    el.appendChild(text);
+    el.appendChild(time);
+    box.appendChild(el);
+    scrollDown();
+  }
+  function scrollDown(){ box.scrollTop = box.scrollHeight; }
+  function showEmpty(){
+    var d = document.createElement("div");
+    d.className = "empty";
+    d.textContent = "No messages yet. Say hi, or ask Botty for help.";
+    box.appendChild(d);
+  }
+  function addMessage(text, type){
+    var msg = {text:text, type:type, ts:Date.now()};
+    history.push(msg);
+    save();
+    render(msg);
+  }
+
+  // ---- chatbot with predefined replies ----
+  var rules = [
+    {re:/\b(hi|hello|hey|yo)\b/i, out:["Hello! How can I help?","Hey there!"]},
+    {re:/\b(how are you|how's it going)\b/i, out:["Doing great, thanks for asking!"]},
+    {re:/\b(name)\b/i, out:["I'm Botty, a tiny chatbot living in your browser."]},
+    {re:/\b(time|clock)\b/i, out:[function(){return "It's "+formatTime(Date.now())+" right now.";}]},
+    {re:/\b(date|day|today)\b/i, out:[function(){return "Today is "+new Date().toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"})+".";}]},
+    {re:/\b(help|what can you do)\b/i, out:["Try: hello, what's your name, what time is it, tell me a joke, or bye."]},
+    {re:/\b(joke)\b/i, out:["Why do programmers prefer dark mode? Because light attracts bugs.","There are 10 kinds of people: those who understand binary and those who don't."]},
+    {re:/\b(thanks|thank you)\b/i, out:["You're welcome!"]},
+    {re:/\b(bye|goodbye|see you)\b/i, out:["Goodbye! Your chat is saved if you come back."]}
+  ];
+  var fallbacks = ["Interesting! Tell me more.","I'm not sure about that. Type \"help\" to see what I know.","Hmm, I didn't catch that."];
+  function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
+  function botReply(userText){
+    for(var i=0;i<rules.length;i++){
+      if(rules[i].re.test(userText)){
+        var r = pick(rules[i].out);
+        return typeof r === "function" ? r() : r;
+      }
+    }
+    return pick(fallbacks);
+  }
+  function showTyping(){
+    var t = document.createElement("div");
+    t.className = "typing";
+    t.innerHTML = "<i></i><i></i><i></i>";
+    box.appendChild(t);
+    scrollDown();
+    return t;
+  }
+
+  // ---- send ----
+  function send(){
+    var text = input.value.trim();
+    if(!text) return;
+    input.value = "";
+    addMessage(text, "sent");
+    var t = showTyping();
+    setTimeout(function(){
+      t.remove();
+      addMessage(botReply(text), "received");
+    }, 600 + Math.random()*500);
+    input.focus();
+  }
+  document.getElementById("send").addEventListener("click", send);
+  input.addEventListener("keydown", function(e){ if(e.key === "Enter") send(); });
+  document.getElementById("clear").addEventListener("click", function(){
+    history = []; save(); box.innerHTML = ""; showEmpty();
+  });
+
+  // ---- init ----
+  history = load();
+  if(history.length){
+    history.forEach(render);
+    box.style.scrollBehavior = "auto"; scrollDown(); box.style.scrollBehavior = "";
+  } else {
+    showEmpty();
+  }
+})();
+</script>
+</body>
+</html>
